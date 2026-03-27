@@ -1,0 +1,123 @@
+#include <SPI.h>
+#include <nRF24L01.h>
+#include <RF24.h>
+#include <TinyGPS++.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+
+RF24 radio(4, 5);
+const byte address[6] = "00001";
+
+const char* ssid = "Sathiyan's phone";
+const char* password = "12345678";
+const char* serverName = "http://your ip address:3000/location";
+
+TinyGPSPlus gps;
+HardwareSerial gpsSerial(2);
+
+
+float rxLatSum = 0, rxLonSum = 0;
+int rxCount = 0;
+
+
+String txAvg = "No Data";
+
+unsigned long lastTime = 0;
+
+void setup() {
+  Serial.begin(9600);
+  gpsSerial.begin(9600, SERIAL_8N1, 16, 17);
+
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) delay(500);
+
+  radio.begin();
+  radio.openReadingPipe(0, address);
+  radio.setPALevel(RF24_PA_LOW);
+  radio.setDataRate(RF24_250KBPS);
+  radio.setChannel(108);
+  radio.setAutoAck(false);
+  radio.startListening();
+}
+
+void loop() {
+
+  
+  while (gpsSerial.available()) {
+    gps.encode(gpsSerial.read());
+  }
+
+  
+  if (radio.available()) {
+    char txData[32] = {0};
+    radio.read(txData, sizeof(txData));
+
+    txAvg = String(txData);
+
+    Serial.print("TX AVG Received: ");
+    Serial.println(txAvg);
+  }
+
+ 
+  if (millis() - lastTime >= 1000) {
+    lastTime = millis();
+
+    if (gps.location.isValid()) {
+
+      float lat = gps.location.lat();
+      float lon = gps.location.lng();
+
+      rxLatSum += lat;
+      rxLonSum += lon;
+      rxCount++;
+
+      Serial.print("RX Sample: ");
+      Serial.print(lat, 6);
+      Serial.print(",");
+      Serial.println(lon, 6);
+
+      Serial.print("RX Count: ");
+      Serial.println(rxCount);
+    }
+  }
+
+  
+  if (rxCount >= 3) {
+
+    float rxAvgLat = rxLatSum / rxCount;
+    float rxAvgLon = rxLonSum / rxCount;
+
+    String rxAvg = String(rxAvgLat, 6) + "," + String(rxAvgLon, 6);
+
+    Serial.println("====== RX AVERAGE (3s) ======");
+    Serial.println(rxAvg);
+
+    Serial.print("TX AVG (latest): ");
+    Serial.println(txAvg);
+
+   
+    if (WiFi.status() == WL_CONNECTED && txAvg != "No Data") {
+
+      HTTPClient http;
+
+      String url = String(serverName) +
+                   "?tx=" + txAvg +
+                   "&rx=" + rxAvg;
+
+      http.begin(url);
+      int code = http.GET();
+
+      Serial.print("HTTP Response: ");
+      Serial.println(code);
+
+      http.end();
+    }
+
+    
+    rxLatSum = 0;
+    rxLonSum = 0;
+    rxCount = 0;
+
+    Serial.println("=============================\n");
+  }
+}
